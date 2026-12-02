@@ -195,21 +195,32 @@ extension MachOFile {
 
     func canInsertLoadCommand(size: Int) throws -> Bool {
         let offset = loadCommandsEndOffset
-        var size = size
-        let fileHandle = try FileHandle(forReadingFrom: url)
+        var requiredPadding = size
 
         if case let .codeSignature(codeSign) = Array(loadCommands).last {
-            size -= numericCast(codeSign.cmdsize)
+            requiredPadding -= numericCast(codeSign.cmdsize)
         }
-
-        let data = fileHandle.readData(offset: numericCast(offset), size: size)
 
         let reminder: Int = numericCast(header.sizeofcmds) % 64
 
         let space = 64 - reminder + MemoryLayout<linkedit_data_command>.size
         print("[INFO] Avilable Space: \(space) bytes (string: \(space - DylibCommand.layoutSize))")
 
-        return data.allSatisfy({ $0 == 0 })
+        guard requiredPadding > 0 else { return true }
+
+        let data: Data
+        if let url {
+            let fileHandle = try FileHandle(forReadingFrom: url)
+            defer { try? fileHandle.close() }
+            try fileHandle.seek(toOffset: UInt64(offset))
+            data = try fileHandle.read(upToCount: requiredPadding) ?? Data()
+        } else if let backingData {
+            data = backingData.dropFirst(offset).prefix(requiredPadding)
+        } else {
+            return false
+        }
+
+        return data.count == requiredPadding && data.allSatisfy { $0 == 0 }
     }
 }
 
